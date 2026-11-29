@@ -602,6 +602,9 @@
       [(prefab-struct-key v)
        => (lambda (k) (or (loop k) (for/or ([x (in-vector (struct->vector v))]) (loop x))))]
       [(srcloc? v) (loop (srcloc-source v))]
+      [(struct-type? v)
+       (define k (prefab-struct-type-key+field-count v))
+       (and k (loop (car k)))]
       [(symbol? v) (not (symbol-interned? v))]
       ;; +nan.0 is not `equal?` to itself in every representation
       [(and (flonum? v) (not (= v v))) #t]
