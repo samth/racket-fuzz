@@ -12,7 +12,8 @@ MEM = int(os.environ.get("MEMGB", "3")) * 1024**3
 OUT = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else "results")
 
 def limits():
-    resource.setrlimit(resource.RLIMIT_AS, (MEM, MEM))
+    if MEM > 0:  # MEMGB=0 for ASan builds, which reserve huge shadow mappings
+        resource.setrlimit(resource.RLIMIT_AS, (MEM, MEM))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NPROC, (4000, 4000))
     os.setsid()

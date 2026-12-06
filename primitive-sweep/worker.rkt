@@ -29,7 +29,8 @@
   (define seen (make-hasheq))
   (for*/list ([m MODS]
               #:when #t
-              [e (let-values ([(a b) (module->exports (list 'quote m))])
+              [e (let-values ([(a b) (with-handlers ([exn:fail? (lambda (x) (values '() '()))])
+                                       (module->exports (list 'quote m)))])
                    (for*/list ([p a] #:when (eqv? (car p) 0) [e (cdr p)]) (car e)))]
               #:unless (memq e SKIP)
               #:unless (regexp-match? #rx"^unsafe" (symbol->string e))

@@ -217,6 +217,15 @@
       #:unless (regexp-match? #rx#"^[ \n]*$" p))
   (write-input! "eval" p))
 
+;; Calls of every primitive that the evaluator can reach, with arguments
+;; for which the call succeeds, one program per primitive, made by
+;; "primitive-sweep/make-seeds.rkt"; the fuzzer mutates them into calls
+;; with unexpected arguments.
+(define-runtime-path prim-calls "prim-calls.txt")
+(for ([p (in-list (regexp-split #rx#"\f\n?" (file->bytes prim-calls)))]
+      #:unless (regexp-match? #rx#"^[ \n]*$" p))
+  (write-input! "eval" p))
+
 ;; Values that the tests rarely spell as literals, for the fasl target
 (for ([v (in-list
           (list (make-hash '((a . 1) (2 . "b")))

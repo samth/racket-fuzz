@@ -52,3 +52,15 @@ To see a call: `racket worker.rkt show '#%kernel' hash-iterate-next 8262`
 `racket worker.rkt showc NAME i j ...` for pool indices.
 
 Both passes together take under an hour on 4 cores.
+
+## Seeds for OSS-Fuzz
+
+`make-seeds.rkt` turns the successful calls found by `MODE=probe` into
+"../prim-calls.txt", one program per primitive (only primitives and values
+that the fuzz evaluator can reach with its weak code inspector and libraries),
+which `make-corpus.rkt` adds to the eval corpus, and it can write the
+reachable primitive names as dictionary entries:
+
+```
+racket make-seeds.rkt succ.rktd.body ../prim-calls.txt names.dict
+```
