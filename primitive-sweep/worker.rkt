@@ -13,7 +13,7 @@
 
 (define N (vector-length the-pool))
 (define MODS '(#%kernel #%paramz #%flfxnum #%extfl #%network #%place #%futures #%foreign #%linklet
-               #%runtime #%core #%boot #%expobs #%terminal #%read #%main #%utils #%place-struct))
+               #%runtime #%core #%boot #%expobs #%read #%main #%utils #%place-struct))
 (define SKIP '(exit emergency-exit subprocess shell-execute delete-file delete-directory
                rename-file-or-directory make-file-or-directory-link load-extension read-accept-compiled
                ;; inherently unsafe FFI operations

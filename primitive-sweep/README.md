@@ -2,7 +2,7 @@
 
 Calls every non-unsafe procedure exported by Racket CS's primitive
 modules (`#%kernel`, `#%paramz`, `#%flfxnum`, `#%extfl`, `#%network`,
-`#%place`, `#%futures`, `#%foreign`, `#%linklet`, `#%terminal`, and the
+`#%place`, `#%futures`, `#%foreign`, `#%linklet`, and the
 expander's `#%runtime`, `#%core`, ...) with many kinds of values, for every
 arity up to 4, and records crashes rather than ordinary contract errors.
 
@@ -33,6 +33,8 @@ Not part of the fuzz targets; `info.rkt` omits this directory from compilation.
 Skipped: `exit`, process/file deletion and renaming, `subprocess`,
 `load-extension`, `read-accept-compiled`, names starting with `unsafe`, and
 FFI operations that are unsafe by design (`ptr-ref`, `memcpy`, `ffi2-free`, ...).
+`#%terminal` is skipped because its exports are not meant to be safe when
+misused (it is protected, so untrusted code cannot reach it).
 
 ## Running
 
