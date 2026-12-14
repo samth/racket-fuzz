@@ -21,6 +21,16 @@
      FUZZ_ADDON_DIR   the addon directory, so that Racket does not look
                     for the home directory
 
+   For "fuzz-eval-interp", the driver forks before booting Racket. The child boots with
+   PLT_LINKLET_COMPILE_QUICK set, so that `eval` uses Racket's
+   interpreter, and runs "fuzz-eval-interp-child" on each input that
+   the parent sends it through a pipe; the parent passes the child's
+   reply to "fuzz-eval-interp" along with the input. Racket reads that
+   variable only at startup, so the two modes need two processes. The
+   fuzzer sees only the parent's coverage; a crash in the child is
+   reported by the parent as a failed assertion, after the child's
+   own report.
+
    With RACKET_COVERAGE_COUNTERS defined (and a Racket CS built with it
    and with PLT_CS_COVERAGE_COUNTERS set), Scheme code also reports
    coverage: the Chez Scheme counters are registered with libFuzzer
@@ -38,6 +48,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#ifdef __linux__
+# include <sys/prctl.h>
+#endif
 
 #include "chezscheme.h"
 #include "racketcs.h"
@@ -164,6 +179,96 @@ static void register_scheme_counters(void)
 
 static int initialized = 0;
 
+/* For "fuzz-eval-interp": whether this is the child process, and the
+   pipes to and from the other process */
+static int use_child = 0, is_child = 0, to_other = -1, from_other = -1;
+
+static void start_interp_child(void)
+{
+  int down[2], up[2];
+  pid_t pid;
+
+  if (pipe(down) || pipe(up)) abort();
+  pid = fork();
+  if (pid < 0) abort();
+  if (pid == 0) {
+    is_child = 1;
+    close(down[1]);
+    close(up[0]);
+    from_other = down[0];
+    to_other = up[1];
+#ifdef __linux__
+    /* don't outlive the fuzzer */
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (getppid() == 1) _exit(0);
+#endif
+    setenv("PLT_LINKLET_COMPILE_QUICK", "1", 1);
+  } else {
+    /* a write to a dead child fails instead of killing the fuzzer */
+    signal(SIGPIPE, SIG_IGN);
+    close(down[0]);
+    close(up[1]);
+    to_other = down[1];
+    from_other = up[0];
+  }
+}
+
+/* Returns 0 at end of file */
+static int read_all(int fd, void *buf, size_t len)
+{
+  char *p = buf;
+  while (len > 0) {
+    ssize_t n = read(fd, p, len);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return 0;
+    p += n;
+    len -= n;
+  }
+  return 1;
+}
+
+static int write_all(int fd, const void *buf, size_t len)
+{
+  const char *p = buf;
+  while (len > 0) {
+    ssize_t n = write(fd, p, len);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return 0;
+    p += n;
+    len -= n;
+  }
+  return 1;
+}
+
+/* A message is its length as a uint32_t, then its bytes */
+static int send_message(const void *data, uint32_t len)
+{
+  return write_all(to_other, &len, sizeof(len)) && write_all(to_other, data, len);
+}
+
+/* Returns a bytevector, or 0 at end of file */
+static ptr receive_message(void)
+{
+  uint32_t len;
+  ptr bstr;
+  if (!read_all(from_other, &len, sizeof(len))) return 0;
+  bstr = Smake_bytevector(len, 0);
+  if (!read_all(from_other, Sbytevector_data(bstr), len)) return 0;
+  return bstr;
+}
+
+/* The child's loop, which never returns */
+static void serve_interp_child(void)
+{
+  while (1) {
+    ptr bstr = receive_message(), r;
+    if (!bstr) _exit(0);
+    r = Scar(racket_apply(entry_proc, Scons(bstr, Snil)));
+    if (!Sbytevectorp(r)) abort();
+    if (!send_message(Sbytevector_data(r), Sbytevector_length(r))) _exit(0);
+  }
+}
+
 /* An error while booting or loading the harness ends the process with
    `exit`, often with status 0, which would look like a passing run. */
 static void check_initialized(void)
@@ -180,6 +285,9 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
   racket_boot_arguments_t ba;
 
   atexit(check_initialized);
+
+  use_child = !strcmp(FUZZ_ENTRY, "fuzz-eval-interp");
+  if (use_child) start_interp_child();
 
   memset(&ba, 0, sizeof(ba));
 #ifdef FUZZ_EMBEDDED
@@ -243,7 +351,10 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     ptr mod_path = Scons(Sstring_to_symbol("file"),
                          Scons(Sstring(FUZZ_MODULE), Snil));
 #endif
-    ptr vals = racket_dynamic_require(mod_path, Sstring_to_symbol(FUZZ_ENTRY));
+    const char *entry = FUZZ_ENTRY;
+    ptr vals;
+    if (is_child) entry = FUZZ_ENTRY "-child";
+    vals = racket_dynamic_require(mod_path, Sstring_to_symbol(entry));
     entry_proc = Scar(vals);
     Slock_object(entry_proc);
   }
@@ -251,6 +362,8 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
   FUZZ_LSAN_ENABLE();
 
   initialized = 1;
+
+  if (is_child) serve_interp_child();
 
   return 0;
 }
@@ -308,7 +421,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
   ptr bstr = Smake_bytevector(size, 0);
 
   memcpy(Sbytevector_data(bstr), data, size);
-  check_result(racket_apply(entry_proc, Scons(bstr, Snil)));
+  if (use_child) {
+    ptr interp;
+    if (!send_message(data, size) || !(interp = receive_message()))
+      report_bug("interpreted evaluation crashed");
+    check_result(racket_apply(entry_proc, Scons(bstr, Scons(interp, Snil))));
+  } else
+    check_result(racket_apply(entry_proc, Scons(bstr, Snil)));
 
   return 0;
 }

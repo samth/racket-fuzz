@@ -33,6 +33,7 @@
          fuzz-fasl
          fuzz-heap-eval
          fuzz-eval-interp
+         fuzz-eval-interp-child
          run-limited
          bug-exn?
          fuzz-debug-port)
@@ -326,8 +327,8 @@
   result)
 
 ;; Wraps an entry point so that nothing escapes to C.
-(define-syntax-rule (define-entry (name bstr) body ...)
-  (define (name bstr)
+(define-syntax-rule (define-entry (name . args) body ...)
+  (define (name . args)
     (with-handlers ([(lambda (e) #t)
                      (lambda (e)
                        (cond
@@ -398,24 +399,30 @@
     [else r]))
 
 ;; Compiled and interpreted evaluation must agree. With
-;; `eval-jit-enabled` set to #f, Racket CS compiles code for `eval` in
+;; PLT_LINKLET_COMPILE_QUICK set, Racket CS compiles code for `eval` in
 ;; its "quick" mode, where schemify prepares the code for Racket's own
-;; interpreter instead of Chez Scheme's compiler (in Racket versions
-;; where the parameter has no effect on CS, both runs are compiled).
-;; The program runs once each way, in a fresh namespace, and the
-;; results, exceptions and output must be the same.
+;; interpreter instead of Chez Scheme's compiler. Since Racket reads
+;; that variable only at startup, "driver.c" runs the interpreted
+;; evaluation in a child process (see `fuzz-eval-interp-child`) and
+;; passes its transcript as `interp-bstr`. Without one, the
+;; interpreted run happens here with `eval-jit-enabled` set to #f,
+;; which selects quick mode only in Racket versions that support it
+;; (otherwise both runs are compiled). The program runs once each way,
+;; in a fresh namespace, and the results, exceptions and output must be
+;; the same.
 ;;
 ;; A third run compiles the program under a variant of the compiler's
 ;; settings (see `variants`), chosen from the input, and must agree
 ;; with the default compiled run too.
-(define-entry (fuzz-eval-interp bstr)
+(define-entry (fuzz-eval-interp bstr [interp-bstr #f])
   (cond
     [(nondeterministic? bstr) 0]
     [else
      (define compiled (run-limited (lambda () (eval-transcript bstr #t))))
-     (define interpreted (if (pair? compiled)
-                             (run-limited (lambda () (eval-transcript bstr #f)))
-                             compiled))
+     (define interpreted (cond
+                           [(not (pair? compiled)) compiled]
+                           [interp-bstr (read (open-input-bytes interp-bstr))]
+                           [else (run-limited (lambda () (eval-transcript bstr #f)))]))
      (define variant (list-ref variants (modulo (for/sum ([b (in-bytes bstr)]) b) (length variants))))
      (define varied (if (and (pair? compiled) (pair? interpreted))
                         (run-variant variant (lambda () (eval-transcript bstr #t (car variant))))
@@ -442,6 +449,21 @@
                   "compiled" compiled (car variant) varied
                   failed-variant-mismatch)]
        [else 0])]))
+
+;; Runs in the child process that "driver.c" starts for
+;; `fuzz-eval-interp`, where PLT_LINKLET_COMPILE_QUICK is set, and
+;; returns the interpreted run's transcript, a bug's description, or 0
+;; when a limit was hit, written to a byte string
+(define (fuzz-eval-interp-child bstr)
+  (define r
+    (with-handlers ([(lambda (e) #t)
+                     (lambda (e) (if (bug-exn? e) (report-bug e) 0))])
+      (if (nondeterministic? bstr)
+          0
+          (run-limited (lambda () (eval-transcript bstr #f))))))
+  (define o (open-output-bytes))
+  (write r o)
+  (get-output-bytes o))
 
 ;; Compiler and collector settings that must not change what a program
 ;; does. Each is a name and a procedure that applies the settings and
