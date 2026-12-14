@@ -529,7 +529,8 @@
     #"|will|weak|ephemeron|collect|garbage|memory|gc|milliseconds|seconds|time|date"
     #"|gensym|uninterned|unreadable|eq-hash|hasheq|seteq|eq[?]|memq|assq|remq|hash-code"
     #"|context|jit|compile|inspector|instrument|errortrace|vm-|unsafe|ffi|break|kill"
-    #"|object-name|struct->vector|procedure|log-|logger|#~|current-")))
+    #"|object-name|struct->vector|procedure|log-|logger|#~|current-"
+    #"|make-pseudo-random-generator|syntax-debug-info")))
 
 ;; A list with an entry for each top-level form: its printed results,
 ;; or what it raised; then the program's output. Values are compared
