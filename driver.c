@@ -64,6 +64,12 @@
 # include <sanitizer/lsan_interface.h>
 # define FUZZ_LSAN_DISABLE() __lsan_disable()
 # define FUZZ_LSAN_ENABLE() __lsan_enable()
+/* Racket CS caches converters for locale-sensitive string operations
+   across inputs, referenced only from the Scheme heap, which
+   LeakSanitizer does not scan */
+const char *__lsan_default_suppressions(void) {
+  return "leak:rktio_converter_open\n";
+}
 #else
 # define FUZZ_LSAN_DISABLE() (void)0
 # define FUZZ_LSAN_ENABLE() (void)0
